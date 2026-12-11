@@ -76,12 +76,15 @@ remaining space.
   "products": [            // required, at least 1
     {
       "id": "pallet",      // required, 1..200 chars
-      "length": 120,       // required, > 0
-      "width": 80,         // required, > 0
+      "shape": "rectangle", // optional: "rectangle" (default) or "cylinder"
+      "length": 120,       // rectangle: required, > 0 (cylinder: ignored)
+      "width": 80,         // rectangle: required, > 0 (cylinder: ignored)
       "height": 100,       // required, > 0
+      "diameter": 60,      // cylinder: required, > 0 (rectangle: ignored)
       "quantity": 30,      // required, 0..100000
       "weight": 500,       // optional, >= 0 (required if box.max_weight is set)
-      "orientation": "any"  // optional: "any" (default) or "fixed"
+      "orientation": "any", // optional: "any" (default) or "fixed"
+      "vertical_stack_only": false // optional: stack only on the same product
     }
   ]
 }
@@ -103,12 +106,15 @@ remaining space.
 | Field | Type | Required | Constraints | Notes |
 |---|---|---|---|---|
 | `id` | string | yes | 1–200 chars | Identifies the product; echoed back in `placements`. |
-| `length` | number | yes | `> 0` | Product length |
-| `width` | number | yes | `> 0` | Product width |
+| `shape` | string | no | `"rectangle"` \| `"cylinder"` | Default `"rectangle"`. `"cylinder"` uses `diameter` + `height` instead of `length`/`width`/`height`. |
+| `length` | number | rectangle: yes | `> 0` | Product length. Ignored for cylinders. |
+| `width` | number | rectangle: yes | `> 0` | Product width. Ignored for cylinders. |
 | `height` | number | yes | `> 0` | Product height |
+| `diameter` | number | cylinder: yes | `> 0` | Cylinder diameter. The unit occupies a square `diameter × diameter` footprint (the solver packs axis-aligned blocks, so a cylinder is packed as its bounding box). Ignored for rectangles. |
 | `quantity` | int | yes | 0–100000 | How many identical units. `0` is allowed (a no-op product). |
 | `weight` | number | no | `>= 0` | Per-unit weight. Required for every product if `box.max_weight` is set. |
 | `orientation` | string | no | `"any"` \| `"fixed"` | Default `"any"`. `"any"` = may rotate freely (all 6 orientations). `"fixed"` = must stay upright (only the base length/width may swap). |
+| `vertical_stack_only` | bool | no | — | Default `false`. When `true`, units of this product may only be placed on the floor or on top of units of the **same** product — it can never rest on a different product, so it stacks only vertically with itself. |
 
 **Units** are arbitrary (mm, cm, inches…) as long as they are consistent
 across the box and all products.
@@ -260,6 +266,41 @@ tilted, so `fixed` rejects it while `any` accepts it:
 // orientation: "fixed" -> { "fits": false, "units_placed": 0 }
 ```
 
+#### Example 5 — Cylinder shape
+
+A drum is given by its diameter and height; it is packed as a
+`diameter × diameter × height` block (its bounding box):
+
+```bash
+curl -s http://localhost:8000/check \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "box": { "length": 100, "width": 100, "height": 100 },
+    "products": [
+      { "id": "drum", "shape": "cylinder", "diameter": 20, "height": 40, "quantity": 50 }
+    ]
+  }'
+```
+
+`fits: true` with 50 placements of `dx = dy = 20`, `dz = 40` (5 × 5 per
+layer, 2 layers).
+
+#### Example 6 — Vertical stack only
+
+Pallets that may only be stacked on other pallets:
+
+```jsonc
+{
+  "id": "pallet", "length": 120, "width": 80, "height": 100,
+  "quantity": 6, "vertical_stack_only": true
+}
+```
+
+Every placement of `pallet` at `z > 0` rests directly on another `pallet`
+unit (same `x`/`y`). A pallet can never be placed on top of a different
+product; if the only available support under a pallet is another product,
+that pallet is reported in `first_unplaced`.
+
 ---
 
 ## 3. `GET /health`
@@ -282,7 +323,7 @@ Errors are returned as JSON with an HTTP status code and a `detail` string.
 
 | Status | When |
 |---|---|
-| `422` | Request failed validation: a non-positive dimension, a negative quantity, an empty `products` list, an invalid `orientation`, or `box.max_weight` set while a product has no `weight`. |
+| `422` | Request failed validation: a non-positive dimension, a negative quantity, an empty `products` list, an invalid `orientation`, a rectangle product without `length`/`width`, a cylinder product without `diameter`, or `box.max_weight` set while a product has no `weight`. |
 | `500` | An unexpected server error. |
 
 Example `422` (negative dimension):
@@ -386,6 +427,14 @@ See the [worked examples](#worked-examples) above.
   covers the base). No ledges or floating boxes.
 - **Orientation:** `"any"` tries all 6 axis-aligned rotations; `"fixed"` keeps
   the unit upright (only the base length/width may swap).
+- **`vertical_stack_only`:** the constraint is about what a unit is stacked
+  *on*: its support may only come from units of the same product (or the
+  floor). Other products may still be placed on top of such a column — that
+  is the other product's stacking, not the flagged product's.
+- **Cylinders are packed as bounding boxes:** a cylinder occupies a square
+  `diameter × diameter` footprint, so volumes and remaining space are exact
+  AABB arithmetic, not the true cylinder volume (πr²h). Two cylinders side
+  by side leave the customary square gaps between them.
 
 ---
 

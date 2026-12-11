@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .solver import Box, CheckResult, Product, check
 
@@ -42,14 +42,48 @@ class BoxIn(BaseModel):
 
 class ProductIn(BaseModel):
     id: str = Field(min_length=1, max_length=200)
-    length: float = Field(gt=0)
-    width: float = Field(gt=0)
+    shape: Literal["rectangle", "cylinder"] = Field(
+        default="rectangle",
+        description=(
+            "'rectangle' uses length/width/height; 'cylinder' uses "
+            "diameter/height (the diameter maps to length and width — the "
+            "unit occupies a square diameter x diameter footprint)."
+        ),
+    )
+    length: float | None = Field(
+        default=None, gt=0,
+        description="Rectangle: required. Cylinder: ignored.",
+    )
+    width: float | None = Field(
+        default=None, gt=0,
+        description="Rectangle: required. Cylinder: ignored.",
+    )
     height: float = Field(gt=0)
+    diameter: float | None = Field(
+        default=None, gt=0,
+        description="Cylinder: required. Rectangle: ignored.",
+    )
     quantity: int = Field(ge=0, le=100_000)
     weight: float | None = Field(default=None, ge=0)
     # "any" = may be rotated freely (all 6 orientations);
     # "fixed" = must stay upright (only the base length/width may swap).
     orientation: Literal["any", "fixed"] = "any"
+    vertical_stack_only: bool = Field(
+        default=False,
+        description=(
+            "When true, units of this product may only be placed on the "
+            "floor or on top of units of the same product — the product "
+            "can only be stacked vertically with itself."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _validate_shape_dimensions(self) -> "ProductIn":
+        if self.shape == "rectangle" and (self.length is None or self.width is None):
+            raise ValueError("rectangle products require 'length' and 'width'")
+        if self.shape == "cylinder" and self.diameter is None:
+            raise ValueError("cylinder products require 'diameter'")
+        return self
 
 
 class CheckRequest(BaseModel):
@@ -111,12 +145,15 @@ def check_endpoint(req: CheckRequest) -> CheckResponse:
     products = [
         Product(
             id=p.id,
-            length=p.length,
-            width=p.width,
+            # A cylinder's diameter is its footprint in both horizontal
+            # dimensions (square AABB); a rectangle uses length/width.
+            length=p.diameter if p.shape == "cylinder" else p.length,
+            width=p.diameter if p.shape == "cylinder" else p.width,
             height=p.height,
             quantity=p.quantity,
             weight=p.weight,
             orientation=p.orientation,
+            vertical_stack_only=p.vertical_stack_only,
         )
         for p in req.products
     ]

@@ -11,6 +11,11 @@ def prod(pid, l, w, h, qty=1, weight=None):
     return Product(pid, l, w, h, qty, weight)
 
 
+def vso_prod(pid, l, w, h, qty=1, weight=None):
+    """A product that may only be stacked vertically with itself."""
+    return Product(pid, l, w, h, qty, weight, "any", vertical_stack_only=True)
+
+
 def test_trivially_fits():
     r = check(box(100, 100, 100), [prod("a", 10, 10, 10, qty=5)])
     assert r.fits
@@ -187,3 +192,97 @@ def test_fixed_tall_unit_cannot_tilt():
     assert any_r.fits
     fixed_r = check(box(100, 100, 50), [Product("a", 10, 10, 60, 1, None, "fixed")])
     assert not fixed_r.fits
+
+
+# ---- vertical_stack_only: stack only with the same product ----
+
+def test_vertical_stack_only_stacks_with_itself():
+    """Two vso units form one column: floor + on top of the same product."""
+    r = check(box(10, 10, 100), [vso_prod("a", 10, 10, 50, qty=2)])
+    assert r.fits
+    (p1, p2) = r.placements
+    assert p1.z == 0
+    assert p2.z == 50  # stacked on the first unit of the same product
+
+
+def test_vertical_stack_only_rejects_other_product_support():
+    """A vso unit may not rest on a *different* product.
+
+    Box 10 x 10 x 100. 'b' (10x10x50, larger volume so it sorts first)
+    takes the floor; 'a' (10x10x40, vso) has no unit of its own below it,
+    so it cannot be placed anywhere.
+    """
+    r = check(box(10, 10, 100), [
+        prod("b", 10, 10, 50),
+        vso_prod("a", 10, 10, 40),
+    ])
+    assert not r.fits
+    assert r.first_unplaced == ("a", 1)
+    assert r.units_placed == 1  # only 'b' on the floor
+
+
+def test_vertical_stack_only_allows_floor_side_by_side():
+    """Two different products can still stand side by side on the floor."""
+    r = check(box(20, 10, 100), [
+        vso_prod("a", 10, 10, 50),
+        prod("b", 10, 10, 60),  # too tall to ride on top of 'a'
+    ])
+    assert r.fits
+    assert all(p.z == 0 for p in r.placements)
+
+
+def test_vertical_stack_only_column_is_pure():
+    """Every elevated vso unit must sit on a unit of the same product.
+
+    Two vso columns of 10x10x25 units in a 20 x 10 x 100 box: each column
+    may only contain units of its own product.
+    """
+    r = check(box(20, 10, 100), [
+        vso_prod("a", 10, 10, 25, qty=4),
+        vso_prod("b", 10, 10, 25, qty=4),
+    ])
+    assert r.fits
+    assert r.units_placed == 8
+    # Group placements by product and check the support of each elevated unit.
+    eps = 1e-6
+    by_product = {}
+    for p in r.placements:
+        by_product.setdefault(p.product_id, []).append(p)
+    for pid, units in by_product.items():
+        others = [p for p in r.placements if p.product_id != pid]
+        for u in units:
+            if u.z <= eps:
+                continue  # on the floor
+            # The unit's whole bottom face must be covered by units of `pid`.
+            covered = 0.0
+            for s in units:
+                if abs(s.z + s.dz - u.z) > eps:
+                    continue
+                ox = min(u.x + u.dx, s.x + s.dx) - max(u.x, s.x)
+                oy = min(u.y + u.dy, s.y + s.dy) - max(u.y, s.y)
+                if ox > eps and oy > eps:
+                    covered += ox * oy
+            assert covered >= u.dx * u.dy - eps, f"{pid} unit rests on another product"
+            # No other product may contribute support at that level.
+            for o in others:
+                if abs(o.z + o.dz - u.z) <= eps:
+                    ox = min(u.x + u.dx, o.x + o.dx) - max(u.x, o.x)
+                    oy = min(u.y + u.dy, o.y + o.dy) - max(u.y, o.y)
+                    assert ox <= eps or oy <= eps, "other product supports a vso unit"
+
+
+def test_vertical_stack_only_does_not_block_others_on_top():
+    """The constraint is about what a vso product is stacked *on*.
+
+    A non-vso product may still be placed on top of a vso column (that is
+    the other product's stacking, not the vso product's).
+    """
+    r = check(box(10, 10, 100), [
+        vso_prod("a", 10, 10, 25, qty=2),
+        prod("b", 10, 10, 10),
+    ])
+    assert r.fits
+    a_units = [p for p in r.placements if p.product_id == "a"]
+    assert sorted(p.z for p in a_units) == [0, 25]  # pure vso column
+    (b,) = [p for p in r.placements if p.product_id == "b"]
+    assert b.z == 50  # rests on top of the vso column — allowed

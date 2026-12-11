@@ -85,3 +85,46 @@ def test_single_unit_too_big():
     # dimension is 1200, and 1300 > 1200 in every orientation.
     assert not r.fits
     assert r.units_placed == 0
+
+
+def test_cylinders_upright_in_container():
+    """Drums (⌀20 x 40, square footprint at the solver level) upright.
+
+    100 x 100 floor: 5 x 5 = 25 per layer; 100 / 40 = 2 layers -> 50 max.
+    Ask for 40 -> must fit.
+    """
+    r = check(Box(100, 100, 100), [Product("drum", 20, 20, 40, 40)])
+    assert r.fits
+    assert r.units_placed == 40
+    # 40 * (20*20*40) = 640,000 of 1,000,000
+    assert abs(r.used_volume - 640_000) < 1e-3
+
+
+def test_vertical_stack_only_pallets_plus_parcels():
+    """Pallets may only stack on pallets; parcels fill the gaps.
+
+    Box 250 x 180 x 220. Five 120x80x100 pallets (vertical_stack_only):
+    four on the floor, the fifth stacked on the first — its support can
+    only come from another pallet. Parcels 40x30x30 fill the pallet tops
+    and stack on each other.
+    """
+    r = check(
+        Box(250, 180, 220),
+        [
+            Product("pallet", 120, 80, 100, 5, None, "any", True),
+            Product("parcel", 40, 30, 30, 8),
+        ],
+    )
+    assert r.fits
+    assert r.units_placed == 13
+    pallets = [p for p in r.placements if p.product_id == "pallet"]
+    # Every elevated pallet must sit directly on another pallet (same
+    # footprint position) — never on a parcel or in mid-air.
+    for p in pallets:
+        if p.z > 1e-9:
+            below = [
+                q for q in pallets
+                if abs(q.z + q.dz - p.z) < 1e-6
+                and abs(q.x - p.x) < 1e-6 and abs(q.y - p.y) < 1e-6
+            ]
+            assert below, f"pallet {p.unit} rests on a non-pallet"

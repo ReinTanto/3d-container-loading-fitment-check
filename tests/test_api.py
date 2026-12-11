@@ -209,6 +209,155 @@ def test_invalid_orientation_is_422():
     assert r.status_code == 422
 
 
+# ---- shape: rectangle vs cylinder ----
+
+def test_cylinder_product_uses_diameter_footprint():
+    """A cylinder is placed as a diameter x diameter x height block."""
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 100, "width": 100, "height": 100},
+            "products": [
+                {
+                    "id": "drum",
+                    "shape": "cylinder",
+                    "diameter": 20,
+                    "height": 30,
+                    "quantity": 4,
+                }
+            ],
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["fits"] is True
+    assert data["units_placed"] == 4
+    for p in data["placements"]:
+        assert p["dx"] == 20
+        assert p["dy"] == 20
+        assert p["dz"] == 30
+
+
+def test_cylinder_missing_diameter_is_422():
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 100, "width": 100, "height": 100},
+            "products": [
+                {"id": "drum", "shape": "cylinder", "height": 30, "quantity": 1}
+            ],
+        },
+    )
+    assert r.status_code == 422
+
+
+def test_rectangle_missing_width_is_422():
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 100, "width": 100, "height": 100},
+            "products": [
+                {"id": "a", "length": 10, "height": 10, "quantity": 1}
+            ],
+        },
+    )
+    assert r.status_code == 422
+
+
+def test_rectangle_still_works_without_shape_field():
+    """Backward compatibility: no shape -> rectangle with l/w/h."""
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 100, "width": 100, "height": 100},
+            "products": [
+                {"id": "a", "length": 10, "width": 10, "height": 10, "quantity": 1}
+            ],
+        },
+    )
+    assert r.status_code == 200
+    assert r.json()["fits"] is True
+
+
+def test_cylinder_ignores_length_and_width():
+    """length/width sent alongside a cylinder are ignored."""
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 100, "width": 100, "height": 100},
+            "products": [
+                {
+                    "id": "drum",
+                    "shape": "cylinder",
+                    "diameter": 20,
+                    "height": 30,
+                    "length": 999,
+                    "width": 999,
+                    "quantity": 1,
+                }
+            ],
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    (p,) = data["placements"]
+    assert (p["dx"], p["dy"], p["dz"]) == (20, 20, 30)
+
+
+# ---- vertical_stack_only ----
+
+def test_vertical_stack_only_forms_own_column():
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 10, "width": 10, "height": 100},
+            "products": [
+                {
+                    "id": "a",
+                    "length": 10,
+                    "width": 10,
+                    "height": 50,
+                    "quantity": 2,
+                    "vertical_stack_only": True,
+                }
+            ],
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["fits"] is True
+    assert sorted(p["z"] for p in data["placements"]) == [0, 50]
+
+
+def test_vertical_stack_only_rejects_cross_product_support():
+    """A vso unit cannot rest on a different product -> does not fit.
+
+    'b' (taller volume) sorts first and takes the floor; 'a' (vso) has no
+    same-product support available, so it cannot be placed.
+    """
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 10, "width": 10, "height": 100},
+            "products": [
+                {"id": "b", "length": 10, "width": 10, "height": 50, "quantity": 1},
+                {
+                    "id": "a",
+                    "length": 10,
+                    "width": 10,
+                    "height": 40,
+                    "quantity": 1,
+                    "vertical_stack_only": True,
+                },
+            ],
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["fits"] is False
+    assert data["first_unplaced"] == {"product_id": "a", "unit": 1}
+
+
 def test_openapi_served():
     r = client.get("/openapi.json")
     assert r.status_code == 200

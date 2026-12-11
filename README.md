@@ -70,6 +70,15 @@ curl -s http://localhost:8000/check \
   - `"any"` — the unit may be rotated freely (all 6 orientations).
   - `"fixed"` — the unit must stay upright; only its base (length/width)
     may swap. A product that only fits if tilted will not fit when fixed.
+- `shape` (per product, optional, default `"rectangle"`):
+  - `"rectangle"` — described by `length`, `width`, `height`.
+  - `"cylinder"` — described by `diameter` and `height`. The unit occupies
+    a square `diameter × diameter` footprint (the solver packs axis-aligned
+    blocks, so a cylinder is packed as its bounding box).
+- `vertical_stack_only` (per product, optional, default `false`) — when
+  enabled, units of this product may only be placed on the floor or on top
+  of units of the **same** product: it can only be stacked vertically with
+  itself and never rests on a different product.
 - **Full-support rule (always on):** every unit's entire bottom face must
   rest on solid support — the floor, or placed boxes whose combined top
   surface fully covers the unit's base. **No ledges / floating boxes**: a
@@ -107,11 +116,14 @@ request.)
 ## 3D test frontend
 
 A self-contained test frontend (no build step) lets you enter the container
-size and products (name, dimensions, quantity), run the check, and see the
-result rendered in three.js — styled after the visualizer in
+size and products (name, shape, dimensions, quantity, orientation, vertical
+stack only), run the check, and see the result rendered in three.js — styled
+after the visualizer in
 [skjolber/3d-bin-container-packing](https://github.com/skjolber/3d-bin-container-packing)
 (dark scene, transparent container shell, one colour per product, ground
-grid + axes, orbit controls, hover highlight, camera auto-fit).
+grid + axes, orbit controls, hover highlight, camera auto-fit). Cylinder
+products are rendered as actual cylinders (upright or lying on their side,
+matching the placement the solver returned).
 
 | On load (sample load) | A load that fits | A load that does not fit |
 |---|---|---|

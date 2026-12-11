@@ -60,6 +60,13 @@
   .product .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .product .swatch { width: 14px; height: 14px; border-radius: 4px; display: inline-block; margin-right: 8px; vertical-align: middle; }
   .product .name { font-size: 14px; font-weight: 600; }
+  .check {
+    display: flex; align-items: center; gap: 8px; margin-top: 10px;
+    font-size: 13px; color: var(--muted); cursor: pointer; user-select: none;
+  }
+  .check input[type="checkbox"] {
+    width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent);
+  }
   .btn {
     background: var(--accent); color: #08131a; border: none; border-radius: 8px;
     padding: 10px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
@@ -244,24 +251,47 @@ function buildContainer(len, wid, hei) {
   return group;
 }
 
-/* ---------- build one box mesh ---------- */
-function buildBox(p, color) {
+/* ---------- build one unit mesh (box or cylinder) ---------- */
+function buildBox(p, color, shape = "rectangle") {
   // three.js (X, Y, Z) = (dx, dz, dy) = (length, height, width)
-  const geo = new THREE.BoxGeometry(p.dx, p.dz, p.dy);
   const mat = new THREE.MeshStandardMaterial({
     color, opacity: 0.72, metalness: 0.15, roughness: 0.9, transparent: true
   });
   mat.color.convertSRGBToLinear();
-  const mesh = new THREE.Mesh(geo, mat);
+  let geo, mesh;
+  if (shape === "cylinder") {
+    // The solver returns the cylinder's placed AABB (dx, dy, dz). Its axis
+    // is the dimension that differs from the other two (the diameter):
+    // upright -> axis along solver height (z) = three.js Y (default);
+    // lying along length (x) / width (y) -> rotate about Z / X.
+    const eq = 1e-6;
+    let rot = null, radius, height;
+    if (Math.abs(p.dx - p.dy) <= eq && Math.abs(p.dx - p.dz) > eq) {
+      radius = p.dx / 2; height = p.dz;                    // upright
+    } else if (Math.abs(p.dy - p.dz) <= eq && Math.abs(p.dx - p.dy) > eq) {
+      rot = "z"; radius = p.dy / 2; height = p.dx;         // along length
+    } else if (Math.abs(p.dx - p.dz) <= eq && Math.abs(p.dy - p.dx) > eq) {
+      rot = "x"; radius = p.dx / 2; height = p.dy;         // along width
+    } else {
+      radius = p.dx / 2; height = p.dz;                    // all equal: upright
+    }
+    geo = new THREE.CylinderGeometry(radius, radius, height, 32);
+    mesh = new THREE.Mesh(geo, mat);
+    if (rot === "z") mesh.rotation.z = Math.PI / 2;
+    else if (rot === "x") mesh.rotation.x = Math.PI / 2;
+  } else {
+    geo = new THREE.BoxGeometry(p.dx, p.dz, p.dy);
+    mesh = new THREE.Mesh(geo, mat);
+  }
   // solver (x, y, z) = (length, width, height) -> three.js (X, Y, Z) = (x, z, y)
   mesh.position.set(p.x + p.dx / 2, p.z + p.dz / 2, p.y + p.dy / 2);
-  // edge outline
+  // edge outline (threshold 20° on cylinders: skip the side facets, keep the rims)
   mesh.add(new THREE.LineSegments(
-    new THREE.EdgesGeometry(geo),
+    new THREE.EdgesGeometry(geo, shape === "cylinder" ? 20 : 1),
     new THREE.LineBasicMaterial({ color: 0x10151a })
   ));
   mesh.userData = {
-    type: "box",
+    type: shape,
     name: p.name,
     unit: p.unit,
     pos: [p.x, p.y, p.z],
@@ -305,7 +335,7 @@ function renderResult(res) {
   // one mesh per placed unit, colored by product
   for (const pl of res.placements) {
     const color = res._colorMap[pl.product_id] || 0x42a5f5;
-    const mesh = buildBox(pl, color);
+    const mesh = buildBox(pl, color, res._shapeMap ? res._shapeMap[pl.product_id] : "rectangle");
     contentGroup.add(mesh);
     boxMeshes.push(mesh);
   }
@@ -385,10 +415,22 @@ function addProduct(prefill = {}) {
     <div class="row">
       <div style="flex:1"><label>Name</label><input class="p-name" type="text" value="${prefill.name || "product"}" /></div>
     </div>
-    <div class="grid-3">
+    <div class="row">
+      <div><label>Shape</label>
+        <select class="p-shape">
+          <option value="rectangle" ${prefill.shape === "cylinder" ? "" : "selected"}>Rectangle (L × W × H)</option>
+          <option value="cylinder" ${prefill.shape === "cylinder" ? "selected" : ""}>Cylinder (⌀ × H)</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid-3 p-dims-rect">
       <div><label>L</label><input class="p-l" type="number" value="${prefill.l ?? 120}" min="1" /></div>
       <div><label>W</label><input class="p-w" type="number" value="${prefill.w ?? 80}" min="1" /></div>
       <div><label>H</label><input class="p-h" type="number" value="${prefill.h ?? 100}" min="1" /></div>
+    </div>
+    <div class="grid-2 p-dims-cyl" style="display:none">
+      <div><label>Diameter</label><input class="p-d" type="number" value="${prefill.d ?? 60}" min="1" /></div>
+      <div><label>Height</label><input class="p-hc" type="number" value="${prefill.hc ?? 100}" min="1" /></div>
     </div>
     <div class="grid-2" style="margin-top:8px">
       <div><label>Quantity</label><input class="p-q" type="number" value="${prefill.q ?? 1}" min="1" /></div>
@@ -402,10 +444,20 @@ function addProduct(prefill = {}) {
         </select>
       </div>
     </div>
+    <label class="check"><input type="checkbox" class="p-vso" ${prefill.vso ? "checked" : ""} /> Vertical stack only (stacks only on the same product)</label>
   `;
   el.querySelector(".danger").addEventListener("click", () => {
     if (productsEl.children.length > 1) el.remove();
   });
+  // Show the rectangle (L/W/H) or cylinder (⌀/H) dimension fields.
+  const shapeSel = el.querySelector(".p-shape");
+  const syncShape = () => {
+    const cyl = shapeSel.value === "cylinder";
+    el.querySelector(".p-dims-rect").style.display = cyl ? "none" : "";
+    el.querySelector(".p-dims-cyl").style.display = cyl ? "" : "none";
+  };
+  shapeSel.addEventListener("change", syncShape);
+  syncShape();
   productsEl.appendChild(el);
 }
 
@@ -427,15 +479,24 @@ function collectRequest() {
   const products = [];
   for (const el of productsEl.children) {
     const w = el.querySelector(".p-weight").value;
-    products.push({
+    const shape = el.querySelector(".p-shape").value;
+    const p = {
       id: el.querySelector(".p-name").value || "product",
-      length: parseFloat(el.querySelector(".p-l").value),
-      width: parseFloat(el.querySelector(".p-w").value),
-      height: parseFloat(el.querySelector(".p-h").value),
+      shape,
       quantity: parseInt(el.querySelector(".p-q").value, 10),
       orientation: el.querySelector(".p-orient").value,
+      vertical_stack_only: el.querySelector(".p-vso").checked,
       ...(w ? { weight: parseFloat(w) } : {}),
-    });
+    };
+    if (shape === "cylinder") {
+      p.diameter = parseFloat(el.querySelector(".p-d").value);
+      p.height = parseFloat(el.querySelector(".p-hc").value);
+    } else {
+      p.length = parseFloat(el.querySelector(".p-l").value);
+      p.width = parseFloat(el.querySelector(".p-w").value);
+      p.height = parseFloat(el.querySelector(".p-h").value);
+    }
+    products.push(p);
   }
   return { box, products };
 }
@@ -463,15 +524,23 @@ async function runCheck() {
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || ("HTTP " + r.status));
     data._box = req.box;
-    // total volume of ALL requested products (the "requested" volume)
+    // total volume of ALL requested products (the "requested" volume).
+    // Cylinders occupy a square diameter x diameter footprint — the same
+    // basis as the solver's AABB volumes.
     data.products_total_volume = req.products.reduce(
-      (s, p) => s + p.length * p.width * p.height * p.quantity, 0
+      (s, p) => s + (p.shape === "cylinder"
+        ? p.diameter * p.diameter * p.height
+        : p.length * p.width * p.height) * p.quantity, 0
     );
-    // assign a stable color per product id
+    // assign a stable color (and shape, for rendering) per product id
     data._colorMap = {};
+    data._shapeMap = {};
     const seen = [];
     for (const p of req.products) {
-      if (!seen.includes(p.id)) seen.push(p.id);
+      if (!seen.includes(p.id)) {
+        seen.push(p.id);
+        data._shapeMap[p.id] = p.shape;
+      }
     }
     seen.forEach((id, i) => {
       data._colorMap[id] = new THREE.Color(colorPalette[i % colorPalette.length]).getHex();

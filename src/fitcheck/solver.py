@@ -16,7 +16,10 @@ queries (see ``octree.py``).
    placed, so placement is done in bounded multi-pass: stop a pass at the
    first failure, and only retry if a later unit was placed (which is what
    changes the arrangement).
-5. All units placed -> fits; otherwise the first unit that could not be
+5. Products flagged `vertical_stack_only` may only be supported by units of
+   the same product (or the floor), so they form vertical columns of
+   themselves only.
+6. All units placed -> fits; otherwise the first unit that could not be
    placed is reported.
 
 Honesty caveat: a "fits" answer is reliable (a valid placement is
@@ -51,6 +54,13 @@ class Product:
       - "fixed": the unit must keep its given orientation (height stays
         vertical); only the length/width swap is allowed, since turning a
         box 90° about the vertical axis is usually fine.
+
+    `vertical_stack_only` restricts *what may support* a unit: when true, a
+    unit may only stand on the floor or on top of units of the *same*
+    product — it can never rest on a different product, so the product can
+    only be stacked vertically with itself (columns of one product only).
+    Other products may still be placed on top of such a column; the
+    constraint is about what *this* product is stacked on.
     """
 
     id: str
@@ -60,6 +70,7 @@ class Product:
     quantity: int
     weight: float | None = None
     orientation: str = "any"
+    vertical_stack_only: bool = False
 
 
 @dataclass
@@ -121,11 +132,15 @@ def check(box: Box, products: list[Product]) -> CheckResult:
             raise ValueError(f"product {p.id!r}: orientation must be 'any' or 'fixed'")
 
     # 1. Expand quantities into units (deterministic order).
-    # Each unit carries its orientation so rotation rules are per-product.
-    units: list[tuple[str, int, float, float, float, float | None, str]] = []
+    # Each unit carries its orientation and stacking rule so they are
+    # enforced per-product.
+    units: list[tuple[str, int, float, float, float, float | None, str, bool]] = []
     for p in products:
         for i in range(1, p.quantity + 1):
-            units.append((p.id, i, p.length, p.width, p.height, p.weight, p.orientation))
+            units.append(
+                (p.id, i, p.length, p.width, p.height, p.weight,
+                 p.orientation, p.vertical_stack_only)
+            )
 
     # 2. Largest volume first; deterministic tie-break.
     units.sort(key=lambda u: (-(u[2] * u[3] * u[4]), u[0], u[1]))
@@ -133,7 +148,7 @@ def check(box: Box, products: list[Product]) -> CheckResult:
     # Rotation order per distinct (size, orientation) pair: canonical
     # orientation first, then the allowed permutations in fixed order.
     rotation_order: dict[tuple[float, float, float, str], list[tuple[float, float, float]]] = {}
-    for (pid, idx, l, w, h, _, orient) in units:
+    for (pid, idx, l, w, h, _, orient, _) in units:
         key = (l, w, h, orient)
         if key not in rotation_order:
             rotation_order[key] = _rotations(l, w, h, orient)
@@ -148,13 +163,17 @@ def check(box: Box, products: list[Product]) -> CheckResult:
 
     # Occupancy structure for fast overlap / top-z queries.
     tree = Octree(box.length, box.width, box.height)
+    # Per-product support trees for `vertical_stack_only` products: their
+    # units may only be supported by units of the *same* product, so support
+    # queries for them run against their own tree instead of the global one.
+    vso_trees: dict[str, Octree] = {}
     # Flat list of placed boxes, for generating candidate x/y coordinates.
     placed: list[tuple[float, float, float, float, float, float]] = []
     placements: list[Placement] = []
     total_weight = 0.0
     first_unplaced: tuple[str, int] | None = None
 
-    for (pid, idx, l, w, h, weight, _) in units:
+    for (pid, idx, l, w, h, weight, _, _) in units:
         total_weight += weight or 0.0
 
     def overlaps_any(
@@ -175,22 +194,34 @@ def check(box: Box, products: list[Product]) -> CheckResult:
                 return True
         return False
 
-    def fully_supported(x: float, y: float, z: float, dx: float, dy: float) -> bool:
+    def fully_supported(
+        pid: str, x: float, y: float, z: float, dx: float, dy: float, vso: bool,
+    ) -> bool:
         """Full-support rule: the unit's ENTIRE bottom face must rest on
         solid support. The floor (z == 0) always supports. Otherwise, the
         placed boxes whose top surface sits exactly at `z` and whose footprint
         overlaps the unit must *together* cover the whole unit footprint — no
         partial overhang / ledge is allowed. Uses the octree for a fast
-        (sub-linear) area query."""
+        (sub-linear) area query.
+
+        For `vertical_stack_only` products (`vso`), support may only come
+        from units of the *same* product: the query runs against that
+        product's own support tree, so a unit can never rest on a different
+        product (it forms vertical columns of itself only)."""
         if z <= eps:
             return True
         area = dx * dy
         if area <= 0:
             return False
+        if vso:
+            support = vso_trees.get(pid)
+            if support is None:
+                return False  # no unit of this product placed yet
+            return support.support_area(x, y, dx, dy, z, eps) >= area - eps
         return tree.support_area(x, y, dx, dy, z, eps) >= area - eps
 
     def try_place(
-        l: float, w: float, h: float, orient: str,
+        pid: str, l: float, w: float, h: float, orient: str, vso: bool,
         xs: list[float],
         ys: list[float],
     ) -> tuple[float, float, float, float, float, float] | None:
@@ -228,9 +259,10 @@ def check(box: Box, products: list[Product]) -> CheckResult:
                         if z + dz > box.height + eps:
                             continue
                         # Valid only if there is no overlap AND the whole
-                        # bottom face is supported (no ledges / floating).
+                        # bottom face is supported (no ledges / floating,
+                        # and same-product-only support for vso units).
                         if not overlaps_any(x, y, z, dx, dy, dz) and fully_supported(
-                            x, y, z, dx, dy
+                            pid, x, y, z, dx, dy, vso
                         ):
                             return (x, y, z, dx, dy, dz)
         return None
@@ -243,8 +275,9 @@ def check(box: Box, products: list[Product]) -> CheckResult:
     # placed (which is the only thing that changes the arrangement). This
     # keeps an over-capacity load (many fitting + some not) at O(n^2)
     # instead of re-attempting the same failing unit on every pass.
-    pending: list[tuple[str, int, float, float, float, str]] = [
-        (pid, idx, l, w, h, orient) for (pid, idx, l, w, h, _, orient) in units
+    pending: list[tuple[str, int, float, float, float, str, bool]] = [
+        (pid, idx, l, w, h, orient, vso)
+        for (pid, idx, l, w, h, _, orient, vso) in units
     ]
 
     while pending:
@@ -254,8 +287,8 @@ def check(box: Box, products: list[Product]) -> CheckResult:
         ys = sorted({0.0} | {b[1] for b in placed} | {b[1] + b[4] for b in placed})
         placed_this_pass = 0
         fail_index: int | None = None
-        for i, (pid, idx, l, w, h, orient) in enumerate(pending):
-            spot = try_place(l, w, h, orient, xs, ys)
+        for i, (pid, idx, l, w, h, orient, vso) in enumerate(pending):
+            spot = try_place(pid, l, w, h, orient, vso, xs, ys)
             if spot is None:
                 fail_index = i
                 if first_unplaced is None:
@@ -263,6 +296,12 @@ def check(box: Box, products: list[Product]) -> CheckResult:
                 break
             placed.append(spot)
             tree.add(spot[0], spot[1], spot[2], spot[3], spot[4], spot[5])
+            if vso:
+                # Track same-product support separately for vso units.
+                vso_tree = vso_trees.get(pid)
+                if vso_tree is None:
+                    vso_tree = vso_trees[pid] = Octree(box.length, box.width, box.height)
+                vso_tree.add(spot[0], spot[1], spot[2], spot[3], spot[4], spot[5])
             placements.append(
                 Placement(pid, idx, spot[0], spot[1], spot[2], spot[3], spot[4], spot[5])
             )
