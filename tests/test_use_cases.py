@@ -128,3 +128,21 @@ def test_vertical_stack_only_pallets_plus_parcels():
                 and abs(q.x - p.x) < 1e-6 and abs(q.y - p.y) < 1e-6
             ]
             assert below, f"pallet {p.unit} rests on a non-pallet"
+
+
+def test_staggered_drums_in_container():
+    """Drums loaded the way they really are: staggered (zigzag) rows.
+
+    A 10 x 16 m floor with ⌀2 m drums. The bounding-box grid fits 40 per
+    layer; the staggered (hexagonal) layout nests the offset rows into the
+    gaps and fits 41 — one more drum per layer, two layers of 82 in a
+    0.8 m-tall container.
+    """
+    r = check(Box(10, 16, 80), [Product("drum", 2, 2, 40, 82, None, "any", False, "staggered")])
+    assert r.fits
+    assert r.units_placed == 82
+    # Two layers, at z = 0 and z = 40.
+    assert sorted(set(round(p.z, 3) for p in r.placements)) == [0.0, 40.0]
+    # The staggered layout uses more floor volume than the grid would.
+    g = check(Box(10, 16, 80), [Product("drum", 2, 2, 40, 82)])
+    assert r.units_placed > g.units_placed

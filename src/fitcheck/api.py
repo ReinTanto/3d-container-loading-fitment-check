@@ -76,6 +76,16 @@ class ProductIn(BaseModel):
             "can only be stacked vertically with itself."
         ),
     )
+    packing: Literal["grid", "staggered"] = Field(
+        default="grid",
+        description=(
+            "Cylinder layout: 'grid' (default) packs on a square grid at box "
+            "corners using the bounding box; 'staggered' packs upright "
+            "cylinders with their true circular footprint in offset (zigzag) "
+            "rows that nest into the gaps between neighbours, like real "
+            "cylinder loading. Only valid for cylinder products."
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate_shape_dimensions(self) -> "ProductIn":
@@ -83,6 +93,8 @@ class ProductIn(BaseModel):
             raise ValueError("rectangle products require 'length' and 'width'")
         if self.shape == "cylinder" and self.diameter is None:
             raise ValueError("cylinder products require 'diameter'")
+        if self.packing == "staggered" and self.shape != "cylinder":
+            raise ValueError("'staggered' packing is only valid for cylinder products")
         return self
 
 
@@ -154,6 +166,7 @@ def check_endpoint(req: CheckRequest) -> CheckResponse:
             weight=p.weight,
             orientation=p.orientation,
             vertical_stack_only=p.vertical_stack_only,
+            packing=p.packing,
         )
         for p in req.products
     ]

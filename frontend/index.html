@@ -423,6 +423,14 @@ function addProduct(prefill = {}) {
         </select>
       </div>
     </div>
+    <div class="row p-packing-row" style="display:none">
+      <div><label>Packing (cylinders)</label>
+        <select class="p-packing">
+          <option value="grid" ${prefill.packing === "staggered" ? "" : "selected"}>Grid (bounding box, corner-based)</option>
+          <option value="staggered" ${prefill.packing === "staggered" ? "selected" : ""}>Staggered (zigzag rows, true circular)</option>
+        </select>
+      </div>
+    </div>
     <div class="grid-3 p-dims-rect">
       <div><label>L</label><input class="p-l" type="number" value="${prefill.l ?? 120}" min="1" /></div>
       <div><label>W</label><input class="p-w" type="number" value="${prefill.w ?? 80}" min="1" /></div>
@@ -455,6 +463,7 @@ function addProduct(prefill = {}) {
     const cyl = shapeSel.value === "cylinder";
     el.querySelector(".p-dims-rect").style.display = cyl ? "none" : "";
     el.querySelector(".p-dims-cyl").style.display = cyl ? "" : "none";
+    el.querySelector(".p-packing-row").style.display = cyl ? "" : "none";
   };
   shapeSel.addEventListener("change", syncShape);
   syncShape();
@@ -491,6 +500,7 @@ function collectRequest() {
     if (shape === "cylinder") {
       p.diameter = parseFloat(el.querySelector(".p-d").value);
       p.height = parseFloat(el.querySelector(".p-hc").value);
+      p.packing = el.querySelector(".p-packing").value;
     } else {
       p.length = parseFloat(el.querySelector(".p-l").value);
       p.width = parseFloat(el.querySelector(".p-w").value);

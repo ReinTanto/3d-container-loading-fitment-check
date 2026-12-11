@@ -72,9 +72,16 @@ curl -s http://localhost:8000/check \
     may swap. A product that only fits if tilted will not fit when fixed.
 - `shape` (per product, optional, default `"rectangle"`):
   - `"rectangle"` — described by `length`, `width`, `height`.
-  - `"cylinder"` — described by `diameter` and `height`. The unit occupies
-    a square `diameter × diameter` footprint (the solver packs axis-aligned
-    blocks, so a cylinder is packed as its bounding box).
+  - `"cylinder"` — described by `diameter` and `height`. Packed as a square
+    `diameter × diameter` footprint by default, or with its true circular
+    footprint when `packing: "staggered"` (below).
+- `packing` (per product, optional, default `"grid"`, cylinders only):
+  - `"grid"` — the unit packs on a square grid at box corners using its
+    bounding box (conservative, corner-based).
+  - `"staggered"` — upright units pack with their **true circular footprint**
+    in offset (zigzag) rows that nest into the gaps between neighbours, the
+    way cylinders are actually loaded, and stack in vertical columns. This
+    fits more units in many boxes. Ignored for rectangles.
 - `vertical_stack_only` (per product, optional, default `false`) — when
   enabled, units of this product may only be placed on the floor or on top
   of units of the **same** product: it can only be stacked vertically with

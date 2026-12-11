@@ -16,6 +16,14 @@ def vso_prod(pid, l, w, h, qty=1, weight=None):
     return Product(pid, l, w, h, qty, weight, "any", vertical_stack_only=True)
 
 
+def cyl_prod(pid, d, h, qty=1, weight=None, packing="grid"):
+    """A cylinder product: diameter `d`, height `h`, layout `packing`.
+
+    (The API maps a cylinder's diameter to length == width == diameter; the
+    solver sees a square-footprint product.)"""
+    return Product(pid, d, d, h, qty, weight, "any", False, packing)
+
+
 def test_trivially_fits():
     r = check(box(100, 100, 100), [prod("a", 10, 10, 10, qty=5)])
     assert r.fits
@@ -286,3 +294,93 @@ def test_vertical_stack_only_does_not_block_others_on_top():
     assert sorted(p.z for p in a_units) == [0, 25]  # pure vso column
     (b,) = [p for p in r.placements if p.product_id == "b"]
     assert b.z == 50  # rests on top of the vso column — allowed
+
+
+# ---------------------------------------------------------------------------
+# Staggered (zigzag / crisscross) cylinder packing
+# ---------------------------------------------------------------------------
+
+import math
+
+
+def _rows(placements, r):
+    """Group upright placements into rows by (rounded) centre-y, returning
+    {y: [x-centres]}."""
+    rows: dict[float, list[float]] = {}
+    for p in placements:
+        cy = p.y + p.dy / 2
+        cx = p.x + p.dx / 2
+        key = round(cy, 3)
+        rows.setdefault(key, []).append(round(cx, 3))
+    return {k: sorted(v) for k, v in rows.items()}
+
+
+def test_staggered_layout_is_hexagonal():
+    """Staggered packing yields offset (zigzag) rows at sqrt(3)·r spacing —
+    not a square grid. W=10, H=16, r=1 gives 9 rows (5/4 alternating)."""
+    r = check(box(10, 16, 50), [cyl_prod("drum", 2, 40, qty=41, packing="staggered")])
+    assert r.fits
+    assert r.units_placed == 41
+    rows = _rows(r.placements, 1)
+    ys = sorted(rows)
+    assert len(ys) == 9
+    # Consecutive rows are sqrt(3) apart (the hexagonal row pitch), not 2·r.
+    gaps = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)]
+    assert all(abs(g - math.sqrt(3)) < 1e-3 for g in gaps)
+    # Rows alternate full (5) / offset (4); the offset is r = 1 in x.
+    counts = [len(rows[y]) for y in ys]
+    assert counts == [5, 4, 5, 4, 5, 4, 5, 4, 5]
+    full_x = rows[ys[0]]
+    off_x = rows[ys[1]]
+    assert all(abs(ox - (fx + 1)) < 1e-3 for fx, ox in zip(full_x, off_x))
+
+
+def test_staggered_packs_more_than_grid():
+    """In a box where the hexagonal row pitch wins, staggered places more
+    units than the bounding-box grid."""
+    g = check(box(10, 16, 50), [cyl_prod("drum", 2, 40, qty=60, packing="grid")])
+    s = check(box(10, 16, 50), [cyl_prod("drum", 2, 40, qty=60, packing="staggered")])
+    assert s.units_placed > g.units_placed  # 41 > 40
+
+
+def test_staggered_no_circle_overlap():
+    """No two upright circles overlap: every pair of centres in a layer is at
+    least 2·r apart (the true circular geometry, not the bounding box)."""
+    r = check(box(10, 16, 50), [cyl_prod("drum", 2, 40, qty=41, packing="staggered")])
+    assert r.fits
+    ps = r.placements
+    for i in range(len(ps)):
+        for j in range(i + 1, len(ps)):
+            a, b = ps[i], ps[j]
+            if abs(a.z - b.z) > 1e-6:
+                continue  # different layers may sit directly above
+            d2 = (a.x + a.dx / 2 - (b.x + b.dx / 2)) ** 2 + \
+                 (a.y + a.dy / 2 - (b.y + b.dy / 2)) ** 2
+            assert d2 >= (2 - 1e-6) ** 2, f"circles {i},{j} overlap"
+
+
+def test_staggered_stacks_in_columns():
+    """Staggered cylinders stack vertically in columns (same centre, next
+    layer), so a two-layer load fits at two z-levels."""
+    r = check(box(10, 16, 80), [cyl_prod("drum", 2, 40, qty=82, packing="staggered")])
+    assert r.fits
+    assert r.units_placed == 82
+    assert sorted(set(round(p.z, 3) for p in r.placements)) == [0.0, 40.0]
+    # Each second-layer drum sits directly above a first-layer drum.
+    bottom = {(round(p.x + p.dx / 2, 3), round(p.y + p.dy / 2, 3))
+              for p in r.placements if p.z == 0}
+    for p in r.placements:
+        if p.z == 40:
+            assert (round(p.x + p.dx / 2, 3), round(p.y + p.dy / 2, 3)) in bottom
+
+
+def test_staggered_ignored_for_rectangles():
+    """`packing` is a cylinder-only option: a (non-square-footprint) rectangle
+    with packing='staggered' packs identically to packing='grid'. (A cube
+    can't be told apart from a cylinder by dimensions alone; the API blocks
+    'staggered' on rectangles, so this is a solver-level no-op check.)"""
+    a = check(box(100, 100, 100), [Product("a", 50, 40, 30, 8, None, "any", False, "grid")])
+    b = check(box(100, 100, 100), [Product("a", 50, 40, 30, 8, None, "any", False, "staggered")])
+    assert a.fits and b.fits
+    assert [(p.x, p.y, p.z, p.dx, p.dy, p.dz) for p in a.placements] == \
+           [(p.x, p.y, p.z, p.dx, p.dy, p.dz) for p in b.placements]

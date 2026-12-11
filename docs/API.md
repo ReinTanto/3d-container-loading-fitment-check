@@ -84,7 +84,8 @@ remaining space.
       "quantity": 30,      // required, 0..100000
       "weight": 500,       // optional, >= 0 (required if box.max_weight is set)
       "orientation": "any", // optional: "any" (default) or "fixed"
-      "vertical_stack_only": false // optional: stack only on the same product
+      "vertical_stack_only": false, // optional: stack only on the same product
+      "packing": "grid"        // optional (cylinders): "grid" (default) or "staggered"
     }
   ]
 }
@@ -110,11 +111,12 @@ remaining space.
 | `length` | number | rectangle: yes | `> 0` | Product length. Ignored for cylinders. |
 | `width` | number | rectangle: yes | `> 0` | Product width. Ignored for cylinders. |
 | `height` | number | yes | `> 0` | Product height |
-| `diameter` | number | cylinder: yes | `> 0` | Cylinder diameter. The unit occupies a square `diameter × diameter` footprint (the solver packs axis-aligned blocks, so a cylinder is packed as its bounding box). Ignored for rectangles. |
+| `diameter` | number | cylinder: yes | `> 0` | Cylinder diameter. With `packing: "grid"` the unit occupies a square `diameter × diameter` footprint (packed as its bounding box); with `packing: "staggered"` it is packed with its true circular footprint. Ignored for rectangles. |
 | `quantity` | int | yes | 0–100000 | How many identical units. `0` is allowed (a no-op product). |
 | `weight` | number | no | `>= 0` | Per-unit weight. Required for every product if `box.max_weight` is set. |
 | `orientation` | string | no | `"any"` \| `"fixed"` | Default `"any"`. `"any"` = may rotate freely (all 6 orientations). `"fixed"` = must stay upright (only the base length/width may swap). |
 | `vertical_stack_only` | bool | no | — | Default `false`. When `true`, units of this product may only be placed on the floor or on top of units of the **same** product — it can never rest on a different product, so it stacks only vertically with itself. |
+| `packing` | string | no | `"grid"` \| `"staggered"` | Default `"grid"`. Cylinder layout only (ignored for rectangles; `422` if set on a rectangle). `"grid"` packs on a square grid at box corners using the bounding box. `"staggered"` packs upright cylinders with their **true circular footprint** in offset (zigzag) rows that nest into the gaps between neighbours — the way cylinders are actually loaded — and stacks them in vertical columns. |
 
 **Units** are arbitrary (mm, cm, inches…) as long as they are consistent
 across the box and all products.
@@ -301,6 +303,27 @@ unit (same `x`/`y`). A pallet can never be placed on top of a different
 product; if the only available support under a pallet is another product,
 that pallet is reported in `first_unplaced`.
 
+#### Example 7 — Staggered (zigzag) cylinder packing
+
+Drums loaded the way they really are — offset rows that nest into the gaps
+between neighbours, stacked in columns:
+
+```bash
+curl -s http://localhost:8000/check \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "box": { "length": 10, "width": 16, "height": 80 },
+    "products": [
+      { "id": "drum", "shape": "cylinder", "diameter": 2, "height": 40,
+        "quantity": 82, "packing": "staggered" }
+    ]
+  }'
+```
+
+`fits: true`, 82/82 placed in two layers (z = 0 and z = 40). The same box
+with the default `"grid"` packing places only 80 — the staggered layout
+nests one extra drum per layer into the gaps between the rows.
+
 ---
 
 ## 3. `GET /health`
@@ -323,7 +346,7 @@ Errors are returned as JSON with an HTTP status code and a `detail` string.
 
 | Status | When |
 |---|---|
-| `422` | Request failed validation: a non-positive dimension, a negative quantity, an empty `products` list, an invalid `orientation`, a rectangle product without `length`/`width`, a cylinder product without `diameter`, or `box.max_weight` set while a product has no `weight`. |
+| `422` | Request failed validation: a non-positive dimension, a negative quantity, an empty `products` list, an invalid `orientation`, a rectangle product without `length`/`width`, a cylinder product without `diameter`, `packing: "staggered"` on a rectangle, or `box.max_weight` set while a product has no `weight`. |
 | `500` | An unexpected server error. |
 
 Example `422` (negative dimension):
@@ -431,10 +454,16 @@ See the [worked examples](#worked-examples) above.
   *on*: its support may only come from units of the same product (or the
   floor). Other products may still be placed on top of such a column — that
   is the other product's stacking, not the flagged product's.
-- **Cylinders are packed as bounding boxes:** a cylinder occupies a square
-  `diameter × diameter` footprint, so volumes and remaining space are exact
-  AABB arithmetic, not the true cylinder volume (πr²h). Two cylinders side
-  by side leave the customary square gaps between them.
+- **Cylinder packing (`packing`):** with the default `"grid"`, a cylinder
+  occupies a square `diameter × diameter` footprint (its bounding box), so
+  volumes and remaining space are exact AABB arithmetic, not the true
+  cylinder volume (πr²h), and two cylinders side by side leave the customary
+  square gaps. With `"staggered"`, upright cylinders are packed with their
+  **true circular footprint** in offset (zigzag) rows that nest into the gaps
+  between neighbours — the way cylinders are actually loaded — and stack in
+  vertical columns. This fits more units in many boxes. A box resting on a
+  cylinder top is still disallowed (point contact is unstable), so a drum may
+  stand on a flat pallet but a pallet may not stand on a drum.
 
 ---
 

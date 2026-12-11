@@ -358,6 +358,68 @@ def test_vertical_stack_only_rejects_cross_product_support():
     assert data["first_unplaced"] == {"product_id": "a", "unit": 1}
 
 
+def test_packing_staggered_cylinder_fits():
+    """A cylinder with packing='staggered' is accepted and packed in offset
+    rows (more units than the bounding-box grid in a hex-favouring box)."""
+    def post(packing):
+        return client.post(
+            "/check",
+            json={
+                "box": {"length": 10, "width": 16, "height": 50},
+                "products": [
+                    {"id": "drum", "shape": "cylinder", "diameter": 2,
+                     "height": 40, "quantity": 60, "packing": packing},
+                ],
+            },
+        )
+    g = post("grid").json()
+    s = post("staggered").json()
+    assert post("grid").status_code == 200
+    assert s["units_placed"] > g["units_placed"]  # staggered nests into gaps
+
+
+def test_packing_staggered_requires_cylinder():
+    """packing='staggered' on a rectangle is a validation error (422)."""
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 10, "width": 16, "height": 50},
+            "products": [
+                {"id": "box", "length": 2, "width": 2, "height": 40,
+                 "quantity": 1, "packing": "staggered"},
+            ],
+        },
+    )
+    assert r.status_code == 422
+
+
+def test_packing_default_is_grid():
+    """Omitting `packing` defaults to 'grid' (backward compatible)."""
+    r = client.post(
+        "/check",
+        json={
+            "box": {"length": 10, "width": 16, "height": 50},
+            "products": [
+                {"id": "drum", "shape": "cylinder", "diameter": 2,
+                 "height": 40, "quantity": 60},
+            ],
+        },
+    )
+    assert r.status_code == 200
+    # Same count as an explicit grid request.
+    g = client.post(
+        "/check",
+        json={
+            "box": {"length": 10, "width": 16, "height": 50},
+            "products": [
+                {"id": "drum", "shape": "cylinder", "diameter": 2,
+                 "height": 40, "quantity": 60, "packing": "grid"},
+            ],
+        },
+    ).json()
+    assert r.json()["units_placed"] == g["units_placed"]
+
+
 def test_openapi_served():
     r = client.get("/openapi.json")
     assert r.status_code == 200
