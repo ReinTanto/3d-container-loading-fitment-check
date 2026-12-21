@@ -393,8 +393,10 @@ def test_packing_staggered_requires_cylinder():
     assert r.status_code == 422
 
 
-def test_packing_default_is_grid():
-    """Omitting `packing` defaults to 'grid' (backward compatible)."""
+def test_packing_default_for_cylinder_is_staggered():
+    """Omitting `packing` on a cylinder defaults to 'staggered' — the densest
+    (hexagonal) layout — not the wasteful bounding-box grid. An explicit
+    'grid' is still honoured (see test_packing_staggered_cylinder_fits)."""
     r = client.post(
         "/check",
         json={
@@ -406,7 +408,19 @@ def test_packing_default_is_grid():
         },
     )
     assert r.status_code == 200
-    # Same count as an explicit grid request.
+    # Same count as an explicit staggered request ...
+    s = client.post(
+        "/check",
+        json={
+            "box": {"length": 10, "width": 16, "height": 50},
+            "products": [
+                {"id": "drum", "shape": "cylinder", "diameter": 2,
+                 "height": 40, "quantity": 60, "packing": "staggered"},
+            ],
+        },
+    ).json()
+    assert r.json()["units_placed"] == s["units_placed"]
+    # ... and at least as many as the bounding-box grid would place.
     g = client.post(
         "/check",
         json={
@@ -417,7 +431,7 @@ def test_packing_default_is_grid():
             ],
         },
     ).json()
-    assert r.json()["units_placed"] == g["units_placed"]
+    assert r.json()["units_placed"] >= g["units_placed"]
 
 
 def test_openapi_served():

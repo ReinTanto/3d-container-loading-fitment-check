@@ -85,7 +85,7 @@ remaining space.
       "weight": 500,       // optional, >= 0 (required if box.max_weight is set)
       "orientation": "any", // optional: "any" (default) or "fixed"
       "vertical_stack_only": false, // optional: stack only on the same product
-      "packing": "grid"        // optional (cylinders): "grid" (default) or "staggered"
+      "packing": "staggered"   // optional (cylinders): "staggered" (default) or "grid"
     }
   ]
 }
@@ -116,7 +116,7 @@ remaining space.
 | `weight` | number | no | `>= 0` | Per-unit weight. Required for every product if `box.max_weight` is set. |
 | `orientation` | string | no | `"any"` \| `"fixed"` | Default `"any"`. `"any"` = may rotate freely (all 6 orientations). `"fixed"` = must stay upright (only the base length/width may swap). |
 | `vertical_stack_only` | bool | no | — | Default `false`. When `true`, units of this product may only be placed on the floor or on top of units of the **same** product — it can never rest on a different product, so it stacks only vertically with itself. |
-| `packing` | string | no | `"grid"` \| `"staggered"` | Default `"grid"`. Cylinder layout only (ignored for rectangles; `422` if set on a rectangle). `"grid"` packs on a square grid at box corners using the bounding box. `"staggered"` packs upright cylinders with their **true circular footprint** in offset (zigzag) rows that nest into the gaps between neighbours — the way cylinders are actually loaded — and stacks them in vertical columns. |
+| `packing` | string | no | `"grid"` \| `"staggered"` | Default `"staggered"` for cylinders. Cylinder layout only (ignored for rectangles; `422` if set on a rectangle). `"staggered"` packs upright cylinders with their **true circular footprint** in offset (zigzag) rows that nest into the gaps between neighbours — the way cylinders are actually loaded — and stacks them in vertical columns; the densest arrangement (hexagonal packing, ≈90.7% vs ≈78.5% for a grid). `"grid"` packs on a square grid at box corners using the bounding box. |
 
 **Units** are arbitrary (mm, cm, inches…) as long as they are consistent
 across the box and all products.
@@ -321,8 +321,9 @@ curl -s http://localhost:8000/check \
 ```
 
 `fits: true`, 82/82 placed in two layers (z = 0 and z = 40). The same box
-with the default `"grid"` packing places only 80 — the staggered layout
-nests one extra drum per layer into the gaps between the rows.
+with `"grid"` packing places only 80 — the staggered layout nests one extra
+drum per layer into the gaps between the rows. (Staggered is now the default
+for cylinders, so this is what you get unless you explicitly ask for `"grid"`.)
 
 ---
 
@@ -454,16 +455,17 @@ See the [worked examples](#worked-examples) above.
   *on*: its support may only come from units of the same product (or the
   floor). Other products may still be placed on top of such a column — that
   is the other product's stacking, not the flagged product's.
-- **Cylinder packing (`packing`):** with the default `"grid"`, a cylinder
-  occupies a square `diameter × diameter` footprint (its bounding box), so
-  volumes and remaining space are exact AABB arithmetic, not the true
-  cylinder volume (πr²h), and two cylinders side by side leave the customary
-  square gaps. With `"staggered"`, upright cylinders are packed with their
-  **true circular footprint** in offset (zigzag) rows that nest into the gaps
-  between neighbours — the way cylinders are actually loaded — and stack in
-  vertical columns. This fits more units in many boxes. A box resting on a
-  cylinder top is still disallowed (point contact is unstable), so a drum may
-  stand on a flat pallet but a pallet may not stand on a drum.
+- **Cylinder packing (`packing`):** cylinders now default to `"staggered"`,
+  the densest layout. With `"staggered"`, upright cylinders are packed with
+  their **true circular footprint** in offset (zigzag) rows that nest into
+  the gaps between neighbours — the way cylinders are actually loaded — and
+  stack in vertical columns (hexagonal packing, ≈90.7% area use). With
+  `"grid"`, a cylinder occupies a square `diameter × diameter` footprint (its
+  bounding box), so volumes and remaining space are exact AABB arithmetic,
+  not the true cylinder volume (πr²h), and two cylinders side by side leave
+  the customary square gaps (≈78.5% area use). A box resting on a cylinder
+  top is still disallowed (point contact is unstable), so a drum may stand on
+  a flat pallet but a pallet may not stand on a drum.
 
 ---
 

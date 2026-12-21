@@ -79,13 +79,25 @@ class ProductIn(BaseModel):
     packing: Literal["grid", "staggered"] = Field(
         default="grid",
         description=(
-            "Cylinder layout: 'grid' (default) packs on a square grid at box "
-            "corners using the bounding box; 'staggered' packs upright "
-            "cylinders with their true circular footprint in offset (zigzag) "
-            "rows that nest into the gaps between neighbours, like real "
-            "cylinder loading. Only valid for cylinder products."
+            "Cylinder layout. 'staggered' (the default for cylinder products) "
+            "packs upright cylinders with their true circular footprint in "
+            "offset (zigzag) rows that nest into the gaps between neighbours — "
+            "the densest arrangement (hexagonal packing, ~90.7% area use vs "
+            "~78.5% for a grid). 'grid' packs on a square grid at box corners "
+            "using the bounding box. Only valid for cylinder products."
         ),
     )
+
+    @model_validator(mode="after")
+    def _default_cylinder_packing(self) -> "ProductIn":
+        # Cylinders pack densest in hexagonal (staggered) rows — the provably
+        # optimal arrangement for equal cylinders (packing density pi/sqrt(12)
+        # ~ 90.7%, vs pi/4 ~ 78.5% for a bounding-box grid). Default to it when
+        # the caller did not explicitly choose a layout; an explicit "grid" is
+        # still honoured.
+        if self.shape == "cylinder" and "packing" not in self.model_fields_set:
+            self.packing = "staggered"
+        return self
 
     @model_validator(mode="after")
     def _validate_shape_dimensions(self) -> "ProductIn":

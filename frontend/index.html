@@ -426,8 +426,8 @@ function addProduct(prefill = {}) {
     <div class="row p-packing-row" style="display:none">
       <div><label>Packing (cylinders)</label>
         <select class="p-packing">
-          <option value="grid" ${prefill.packing === "staggered" ? "" : "selected"}>Grid (bounding box, corner-based)</option>
-          <option value="staggered" ${prefill.packing === "staggered" ? "selected" : ""}>Staggered (zigzag rows, true circular)</option>
+          <option value="grid" ${prefill.packing === "grid" ? "selected" : ""}>Grid (bounding box, corner-based — wastes space)</option>
+          <option value="staggered" ${prefill.packing === "grid" ? "" : "selected"}>Staggered (zigzag rows, densest — recommended)</option>
         </select>
       </div>
     </div>
